@@ -1,0 +1,89 @@
+# azure-pipelines.yml
+trigger:
+  branches:
+    include:
+      - master 
+
+variables:
+  azureSubscription: 'flask-demo-logging'
+  resourceGroup: 'azure-devops-learning'
+  location: 'southindia'
+  acrName: 'flaskdemologging'         
+  imageName: 'flask-demo-logging-image'
+  containerAppEnv: 'flask-demo-logging-env'
+  containerAppName: 'flask-demo-logging-app'
+  containerPort: '8080'           
+
+stages:
+- stage: BuildAndPush
+  displayName: Build and Push Image
+  jobs:
+  - job: Build
+    displayName: BuildAndPushJob
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - task: Checkout@1
+      displayName: Checkout code
+
+    - script: |
+        echo "ACR login server: $(acrName).azurecr.io"
+      displayName: Show ACR
+
+    - task: Docker@2
+      displayName: Build and push image to ACR
+      inputs:
+        command: buildAndPush
+        repository: $(acrName).azurecr.io/$(imageName)
+        dockerfile: Dockerfile
+        containerRegistry: $(azureSubscription)
+        tags: |
+          $(Build.BuildId)
+          latest
+
+- stage: Deploy
+  displayName: Deploy to Container Apps
+  dependsOn: BuildAndPush
+  jobs:
+  - job: Deploy
+    displayName: DeployJob
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - task: AzureCLI@2
+      displayName: Deploy/Update Container App
+      inputs:
+        azureSubscription: $(azureSubscription)
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -euo pipefail
+
+          ACR_LOGIN="$(az acr show -n $(acrName) -g $(resourceGroup) --query loginServer -o tsv)"
+          IMAGE="${ACR_LOGIN}/$(imageName):$(Build.BuildId)"
+          echo "Deploying image: $IMAGE"
+
+          # Create or update the container app (first run will create)
+          az containerapp up \
+            --name $(containerAppName) \
+            --resource-group $(resourceGroup) \
+            --environment $(containerAppEnv) \
+            --image "$IMAGE" \
+            --ingress external \
+            --target-port $(containerPort) \
+            --location $(location) \
+            --assign-identity
+
+          # Assign AcrPull role to the container app's system-assigned identity
+          PRINCIPAL_ID=$(az containerapp show -n $(containerAppName) -g $(resourceGroup) --query identity.principalId -o tsv || echo "")
+          if [ -n "$PRINCIPAL_ID" ]; then
+            ACR_ID=$(az acr show -n $(acrName) -g $(resourceGroup) --query id -o tsv)
+            echo "Granting AcrPull to principal $PRINCIPAL_ID on $ACR_ID"
+            az role assignment create --assignee $PRINCIPAL_ID --role AcrPull --scope $ACR_ID || true
+          else
+            echo "No identity principalId found; skipping AcrPull assignment"
+          fi
+
+          # Output the app URL for convenience
+          FQDN=$(az containerapp show -n $(containerAppName) -g $(resourceGroup) --query properties.configuration.ingress.fqdn -o tsv)
+          echo "Container App URL: https://$FQDN"
