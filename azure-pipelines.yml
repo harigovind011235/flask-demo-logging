@@ -30,16 +30,24 @@ stages:
         echo "ACR login server: $(acrName).azurecr.io"
       displayName: Show ACR
 
-    - task: Docker@2
-      displayName: Build and push image to ACR
+    - task: AzureCLI@2
+      displayName: Build and push image to ACR using az acr build
       inputs:
-        command: buildAndPush
-        repository: $(acrName).azurecr.io/$(imageName)
-        dockerfile: Dockerfile
-        containerRegistry: $(azureSubscription)
-        tags: |
-          $(Build.BuildId)
-          latest
+        azureSubscription: $(azureSubscription)
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          set -euo pipefail
+
+          echo "Showing ACR login server..."
+          az acr show -n $(acrName) -g $(resourceGroup) --query loginServer -o tsv
+
+          # Build in ACR (this will build the Docker image using ACR Tasks and push it)
+          # Builds the repository context (.) and tags the image with BuildId and latest
+          az acr build --registry $(acrName) \
+            --image $(imageName):$(Build.BuildId) \
+            --image $(imageName):latest \
+            .
 
 - stage: Deploy
   displayName: Deploy to Container Apps
