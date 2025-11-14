@@ -1,97 +1,17 @@
-# azure-pipelines.yml
-trigger:
-  branches:
-    include:
-      - master 
-
-variables:
-  azureSubscription: 'flask-demo-logging'
-  resourceGroup: 'azure-devops-learning'
-  location: 'southindia'
-  acrName: 'flaskdemologging'         
-  imageName: 'flask-demo-logging-image'
-  containerAppEnv: 'flask-demo-logging-env'
-  containerAppName: 'flask-demo-logging-app'
-  containerPort: '8080'           
+# azure-pipelines-test.yml
+trigger: none
 
 stages:
-- stage: BuildAndPush
-  displayName: Build and Push Image
+- stage: TestPrepare
   jobs:
-  - job: Build
-    displayName: BuildAndPushJob
+  - job: Simple
     pool:
       vmImage: 'ubuntu-latest'
     steps:
-    - task: Checkout@1
-      displayName: Checkout code
-
     - script: |
-        echo "ACR login server: $(acrName).azurecr.io"
-      displayName: Show ACR
-
-    - task: AzureCLI@2
-      displayName: Build and push image to ACR using az acr build
-      inputs:
-        azureSubscription: $(azureSubscription)
-        scriptType: bash
-        scriptLocation: inlineScript
-        inlineScript: |
-          set -euo pipefail
-
-          echo "Showing ACR login server..."
-          az acr show -n $(acrName) -g $(resourceGroup) --query loginServer -o tsv
-
-          # Build in ACR (this will build the Docker image using ACR Tasks and push it)
-          # Builds the repository context (.) and tags the image with BuildId and latest
-          az acr build --registry $(acrName) \
-            --image $(imageName):$(Build.BuildId) \
-            --image $(imageName):latest \
-            .
-
-- stage: Deploy
-  displayName: Deploy to Container Apps
-  dependsOn: BuildAndPush
-  jobs:
-  - job: Deploy
-    displayName: DeployJob
-    pool:
-      vmImage: 'ubuntu-latest'
-    steps:
-    - task: AzureCLI@2
-      displayName: Deploy/Update Container App
-      inputs:
-        azureSubscription: $(azureSubscription)
-        scriptType: bash
-        scriptLocation: inlineScript
-        inlineScript: |
-          set -euo pipefail
-
-          ACR_LOGIN="$(az acr show -n $(acrName) -g $(resourceGroup) --query loginServer -o tsv)"
-          IMAGE="${ACR_LOGIN}/$(imageName):$(Build.BuildId)"
-          echo "Deploying image: $IMAGE"
-
-          # Create or update the container app (first run will create)
-          az containerapp up \
-            --name $(containerAppName) \
-            --resource-group $(resourceGroup) \
-            --environment $(containerAppEnv) \
-            --image "$IMAGE" \
-            --ingress external \
-            --target-port $(containerPort) \
-            --location $(location) \
-            --assign-identity
-
-          # Assign AcrPull role to the container app's system-assigned identity
-          PRINCIPAL_ID=$(az containerapp show -n $(containerAppName) -g $(resourceGroup) --query identity.principalId -o tsv || echo "")
-          if [ -n "$PRINCIPAL_ID" ]; then
-            ACR_ID=$(az acr show -n $(acrName) -g $(resourceGroup) --query id -o tsv)
-            echo "Granting AcrPull to principal $PRINCIPAL_ID on $ACR_ID"
-            az role assignment create --assignee $PRINCIPAL_ID --role AcrPull --scope $ACR_ID || true
-          else
-            echo "No identity principalId found; skipping AcrPull assignment"
-          fi
-
-          # Output the app URL for convenience
-          FQDN=$(az containerapp show -n $(containerAppName) -g $(resourceGroup) --query properties.configuration.ingress.fqdn -o tsv)
-          echo "Container App URL: https://$FQDN"
+        echo "hello from simple job"
+        echo "Agent: $(Agent.Name)"
+        echo "Pool: ubuntu-latest"
+      displayName: 'Smoke test agent'
+    - script: |
+        echo "This is another step in the simple job."
